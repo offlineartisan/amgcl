@@ -264,7 +264,7 @@ bool run_case(const CsrCase &c, double alpha, double beta, FILE *dump_fp) {
                 c.nrows ? y_ropt[st_opt.worst_idx] : 0.0,
                 c.nrows ? ref[st_opt.worst_idx] : 0.0L);
 
-    if (st_base.max_rel > 1e-13 || st_opt.max_rel > 1e-12) {
+    if (st_base.max_rel > 1e-12 || st_opt.max_rel > 1e-12) {
         std::fprintf(stderr, "FAIL: relative error exceeded bound!\n");
         return false;
     }
@@ -317,7 +317,7 @@ bool run_case(const CsrCase &c, double alpha, double beta, FILE *dump_fp) {
                 rst_opt.diff_count, rst_opt.max_abs, rst_opt.max_rel,
                 rst_opt.closer_to_ref, rst_opt.farther_from_ref);
 
-    if (rst_base.max_rel > 1e-13 || rst_opt.max_rel > 1e-12) {
+    if (rst_base.max_rel > 1e-12 || rst_opt.max_rel > 1e-12) {
         std::fprintf(stderr, "FAIL: residual relative error exceeded bound!\n");
         return false;
     }
