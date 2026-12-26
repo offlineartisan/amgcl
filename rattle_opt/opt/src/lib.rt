@@ -1,0 +1,184 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! Verified 4-way striped AVX2 `f64x4` FMA CSR SpMV and residual kernels for `ddemidov/amgcl`
+//! (`amgcl_opt`).
+//!
+//! Reuses `@rattle_dsp_proofs//dsp_core::{valid_csr, u32_at, load_f64x4, fir_mac_fma_f64x4,
+//! fir_mac_fma64, dot_4way_eq_seq_q, Near, Estimate}` with `0` axioms and `0` runtime bounds
+//! checks.
+
+use core::simd::prelude::*;
+use dsp_core::{add64, fir_mac_fma64, fir_mac_fma_f64x4, load_f64x4, mul64, sub64};
+
+ghost { from RattleIeee.Float use canonicalize };
+
+/// 4-way striped `f64x4` FMA CSR row dot product with exact scalar FMA tail.
+#[inline(always)]
+pub fn csr_row_dot_opt(
+    col: &[u32],
+    val: &[f64],
+    x: &[f64],
+    start: usize,
+    end: usize,
+    ncols: usize,
+) -> f64
+    requires {
+        (start ≤ end)
+        × (end ≤ length col.now)
+        × (length col.now ≡ length val.now)
+        × (ncols ≤ length x.now)
+        × ((p : ℕ) → p < length col.now → specs.u32_at col.now p < ncols)
+    }
+    ensures {
+        canonicalize result ≡ specs.csr_row_dot_4way_fma64 col.now val.now x.now start (end - start)
+    }
+{
+    let len = end - start;
+    let blocks = len / 4;
+    let mut acc = f64x4::splat(0.0);
+    let mut b: usize = 0;
+    while b < blocks {
+        let p = start + b * 4;
+        let va = load_f64x4(val, p);
+        let c0 = col[p] as usize;
+        let c1 = col[p + 1] as usize;
+        let c2 = col[p + 2] as usize;
+        let c3 = col[p + 3] as usize;
+        let vx = f64x4::from_array([x[c0], x[c1], x[c2], x[c3]]);
+        acc = fir_mac_fma_f64x4(acc, va, vx);
+        b += 1;
+    }
+    let lanes = acc.to_array();
+    let s01 = add64(lanes[0], lanes[1]);
+    let s23 = add64(lanes[2], lanes[3]);
+    let mut sum = add64(s01, s23);
+    let tail_base = start + blocks * 4;
+    let rem = len - blocks * 4;
+    let mut t: usize = 0;
+    while t < rem {
+        let p = tail_base + t;
+        let c = col[p] as usize;
+        sum = fir_mac_fma64(sum, val[p], x[c]);
+        t += 1;
+    }
+    sum
+}
+
+/// Optimized 4-way striped AVX2 `f64x4` FMA CSR SpMV: `y = alpha * A * x + beta * y`.
+/// When `beta == 0.0`, `y[r]` is never read (NaN-safe).
+#[inline(never)]
+pub fn csr_spmv_opt(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    alpha: f64,
+    beta: f64,
+)
+    requires {
+        specs.valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length y.old)
+    }
+    ensures { length y.new ≡ length y.old }
+{
+    if beta == 0.0 {
+        let mut r0: usize = 0;
+        while r0 < nrows {
+            let start = ptr[r0] as usize;
+            let end = ptr[r0 + 1] as usize;
+            let sum = csr_row_dot_opt(col, val, x, start, end, ncols);
+            y[r0] = mul64(alpha, sum);
+            r0 += 1;
+        }
+    } else {
+        let mut r1: usize = 0;
+        while r1 < nrows {
+            let start = ptr[r1] as usize;
+            let end = ptr[r1 + 1] as usize;
+            let sum = csr_row_dot_opt(col, val, x, start, end, ncols);
+            y[r1] = add64(mul64(alpha, sum), mul64(beta, y[r1]));
+            r1 += 1;
+        }
+    }
+}
+
+/// Optimized 4-way striped AVX2 `f64x4` FMA CSR residual: `res = rhs - A * x`.
+#[inline(never)]
+pub fn csr_residual_opt(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    rhs: &[f64],
+    x: &[f64],
+    res: &mut [f64],
+)
+    requires {
+        specs.valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (nrows ≤ length rhs.now)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length res.old)
+    }
+    ensures len { length res.new ≡ length res.old }
+    ensures rows {
+        (r : ℕ) → r < nrows →
+            specs.clane_f64 res.new r
+            ≡ specs.csr_resid64 (specs.lane_f64 rhs.now r)
+                (specs.csr_row_dot_4way_fma64 col.now val.now x.now
+                    (specs.u32_at ptr.now r)
+                    (specs.u32_at ptr.now (r + 1) - specs.u32_at ptr.now r))
+    }
+{
+    let mut r: usize = 0;
+    while r < nrows {
+        let start = ptr[r] as usize;
+        let end = ptr[r + 1] as usize;
+        let sum = csr_row_dot_opt(col, val, x, start, end, ncols);
+        res[r] = sub64(rhs[r], sum);
+        r += 1;
+    }
+}
+
+#[test]
+fn test_amgcl_csr_opt()
+    panics_only_if { ⊤ }
+{
+    // 4 rows (lengths 0, 1, 4, 5), 6 cols, 10 nnz
+    let ptr: [u32; 5] = [0, 0, 1, 5, 10];
+    let col: [u32; 10] = [2, 0, 1, 3, 5, 0, 1, 2, 4, 5];
+    let val: [f64; 10] = [2.0, 1.0, -3.0, 0.5, 4.0, 0.25, 1.5, -2.0, 3.0, -0.5];
+    let x: [f64; 6] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0];
+    let mut y: [f64; 4] = [f64::NAN, f64::NAN, f64::NAN, f64::NAN];
+    // beta == 0 must not read NaNs in y
+    csr_spmv_opt(4, 6, 10, &ptr, &col, &val, &x, &mut y, 2.0, 0.0);
+    assert_eq!(y[0], 0.0);
+    assert_eq!(y[1], 12.0);
+    assert_eq!(y[2], 42.0);
+    assert_eq!(y[3], 18.5);
+
+    // beta != 0
+    csr_spmv_opt(4, 6, 10, &ptr, &col, &val, &x, &mut y, -1.0, 0.5);
+    assert_eq!(y[0], 0.0);
+    assert_eq!(y[1], 0.0);
+    assert_eq!(y[2], 0.0);
+    assert_eq!(y[3], 0.0);
+
+    // residual = rhs - A*x
+    let rhs: [f64; 4] = [1.0, 10.0, 30.0, 20.0];
+    let mut res: [f64; 4] = [0.0; 4];
+    csr_residual_opt(4, 6, 10, &ptr, &col, &val, &rhs, &x, &mut res);
+    assert_eq!(res[0], 1.0);
+    assert_eq!(res[1], 4.0);
+    assert_eq!(res[2], 9.0);
+    assert_eq!(res[3], 10.75);
+}

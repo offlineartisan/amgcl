@@ -1,0 +1,55 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌*◌, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.amgcl_opt.crate.given use
+    csr_residual_opt-given, csr_row_dot_opt-given, csr_spmv_opt-given
+from Rattle.amgcl_opt.specs use
+    clane_f64, csr_combine4_64, csr_lane4_fma64, csr_resid64, csr_row_dot_4way_fma64,
+    csr_tail_fma64, lane_f64, u32_at
+from RattleIeee.Float use canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub csr_row_dot_opt {𝓁} : csr_row_dot_opt-given {𝓁, _}
+csr_row_dot_opt = record {
+  loop-b = λ now.
+      (now.b ≤ now.blocks)
+      × ((l : ℕ) → l < 4 →
+            clane_f64 now.acc l
+            ≡ csr_lane4_fma64 now.col.now now.val.now now.x.now now.start l now.b);
+  loop-b-measure = λ now. now.blocks - now.b;
+  loop-t = λ now.
+      (now.t ≤ now.rem)
+      × (canonicalize now.sum
+            ≡ csr_tail_fma64 now.col.now now.val.now now.x.now now.tail_base
+                (csr_combine4_64
+                    (csr_lane4_fma64 now.col.now now.val.now now.x.now now.start 0 now.blocks)
+                    (csr_lane4_fma64 now.col.now now.val.now now.x.now now.start 1 now.blocks)
+                    (csr_lane4_fma64 now.col.now now.val.now now.x.now now.start 2 now.blocks)
+                    (csr_lane4_fma64 now.col.now now.val.now now.x.now now.start 3 now.blocks))
+                now.t);
+  loop-t-measure = λ now. now.rem - now.t;
+}
+
+abbrev pub csr_spmv_opt {𝓁} : csr_spmv_opt-given {𝓁, _}
+csr_spmv_opt = record {
+  loop-r0 = λ now. (now.r0 ≤ now.nrows) × (length now.y.old ≡ length now.args.y.old);
+  loop-r0-measure = λ now. now.nrows - now.r0;
+  loop-r1 = λ now. (now.r1 ≤ now.nrows) × (length now.y.old ≡ length now.args.y.old);
+  loop-r1-measure = λ now. now.nrows - now.r1;
+}
+
+abbrev pub csr_residual_opt {𝓁} : csr_residual_opt-given {𝓁, _}
+csr_residual_opt = record {
+  loop-r = λ now.
+      (now.r ≤ now.nrows)
+      × (length now.res.old ≡ length now.args.res.old)
+      × ((j : ℕ) → j < now.r →
+            clane_f64 now.res.old j
+            ≡ csr_resid64 (lane_f64 now.rhs.now j)
+                (csr_row_dot_4way_fma64 now.col.now now.val.now now.x.now
+                    (u32_at now.ptr.now j)
+                    (u32_at now.ptr.now (j + 1) - u32_at now.ptr.now j)));
+  loop-r-measure = λ now. now.nrows - now.r;
+}

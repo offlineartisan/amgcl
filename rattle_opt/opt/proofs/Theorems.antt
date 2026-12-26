@@ -1,0 +1,48 @@
+-- Regime C algebraic equivalence over exact rationals ℚ for `amgcl_opt`'s 4-way striped CSR SpMV.
+-- Reuses `@rattle_dsp_proofs//dsp_core`'s `dot_4way_eq_seq_q` with 0 axioms.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+from Rattle.amgcl_opt.specs use csr_row_dot_4way_q, csr_tail_q, u32_at
+from Rattle.dsp_core.specs.Dot use dot_seq_q
+from Rattle.dsp_core.specs.Lemmas.DotAlgebra use dot_4way_eq_seq_q
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.List use List
+from std.Path use ap, ◌∙◌, ◌≡◌
+
+-- Auxiliary induction: appending a rational tail of length `r` onto `dot_seq_q ... k`
+-- produces `dot_seq_q ... (k + r)`.
+pub csr_tail_eq_seq_q :
+    (col : List ℕ) (val_q x_q : ℕ → ℚ) (start k r : ℕ)
+    → csr_tail_q col val_q x_q (start + k)
+        (dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j))) k) r
+      ≡ dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j))) (k + r)
+csr_tail_eq_seq_q col val_q x_q start k zero =
+    let h0 : k ≡ k + 0 = omega in
+    ap (dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j)))) h0
+csr_tail_eq_seq_q col val_q x_q start k (suc r) =
+    let ih = csr_tail_eq_seq_q col val_q x_q start k r in
+    let hidx : (start + k) + r ≡ start + (k + r) = omega in
+    let hlen : suc (k + r) ≡ k + suc r = omega in
+    ap (λ acc. acc +ℚ val_q ((start + k) + r) *ℚ x_q (u32_at col ((start + k) + r))) ih
+    ∙ ap (λ idx. dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j))) (k + r)
+                 +ℚ val_q idx *ℚ x_q (u32_at col idx)) hidx
+    ∙ ap (dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j)))) hlen
+
+-- Main algebraic equivalence theorem (0 axioms, reuses `dsp_core::dot_4way_eq_seq_q`):
+-- For every CSR row (any `start`, any length `len`), the 4-way striped accumulator plus
+-- scalar tail equals the sequential CSR row dot product over exact rationals ℚ.
+pub csr_row_dot_4way_eq_seq_q :
+    (col : List ℕ) (val_q x_q : ℕ → ℚ) (start len : ℕ)
+    → csr_row_dot_4way_q col val_q x_q start len
+      ≡ dot_seq_q (λ j. val_q (start + j)) (λ j. x_q (u32_at col (start + j))) len
+csr_row_dot_4way_eq_seq_q col val_q x_q start len =
+    let b = len / 4 in
+    let rem = len % 4 in
+    let rv : ℕ → ℚ = λ j. val_q (start + j) in
+    let rx : ℕ → ℚ = λ j. x_q (u32_at col (start + j)) in
+    let h4 = dot_4way_eq_seq_q rv rx b in
+    let ht = csr_tail_eq_seq_q col val_q x_q start (b * 4) rem in
+    let hdiv : b * 4 + rem ≡ len = omega in
+    ap (λ acc. csr_tail_q col val_q x_q (start + b * 4) acc rem) h4
+    ∙ ht
+    ∙ ap (dot_seq_q rv rx) hdiv

@@ -1,0 +1,61 @@
+-- Specifications for `amgcl_opt` 4-way striped AVX2+FMA CSR SpMV and residual kernels.
+-- Reuses `dsp_core` CSR validity, `fir_mac_fma64`, `dot_seq_q`, `dot_lane4_q`, and lane helpers.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌%◌, ◌*◌, ◌+◌, ◌/◌
+pub from Rattle.dsp_core.specs.Csr use u32_at, valid_csr
+pub from Rattle.dsp_core.specs.Dot use dot_lane4_q, dot_seq_q, fir_mac_fma64
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, binary64
+from reals.Rational.Rat use ℚ, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌
+from std.List use List
+
+-- Per-lane FMA accumulator after `b` 4-wide chunks for lane `lane ∈ {0, 1, 2, 3}`.
+abbrev pub csr_lane4_fma64 : List ℕ → List Float → List Float → ℕ → ℕ → ℕ → Float
+csr_lane4_fma64 _ _ _ _ _ zero = zero64
+csr_lane4_fma64 col val x start lane (suc b) =
+    fir_mac_fma64 (csr_lane4_fma64 col val x start lane b)
+        (lane_f64 val (start + b * 4 + lane))
+        (lane_f64 x (u32_at col (start + b * 4 + lane)))
+
+-- Scalar FMA tail accumulation over `rem` remaining elements starting at `base`.
+abbrev pub csr_tail_fma64 : List ℕ → List Float → List Float → ℕ → Float → ℕ → Float
+csr_tail_fma64 _ _ _ _ acc zero = acc
+csr_tail_fma64 col val x base acc (suc r) =
+    fir_mac_fma64 (csr_tail_fma64 col val x base acc r)
+        (lane_f64 val (base + r))
+        (lane_f64 x (u32_at col (base + r)))
+
+-- Full 4-way striped `f64x4` FMA + tree-reduce + scalar FMA tail CSR row dot product.
+abbrev pub csr_row_dot_4way_fma64 : List ℕ → List Float → List Float → ℕ → ℕ → Float
+csr_row_dot_4way_fma64 col val x start len =
+    let b = len / 4 in
+    let rem = len % 4 in
+    let s01 = add binary64 (csr_lane4_fma64 col val x start 0 b) (csr_lane4_fma64 col val x start 1 b) in
+    let s23 = add binary64 (csr_lane4_fma64 col val x start 2 b) (csr_lane4_fma64 col val x start 3 b) in
+    csr_tail_fma64 col val x (start + b * 4) (add binary64 s01 s23) rem
+
+-- Exact rational tail accumulation matching `csr_tail_fma64`.
+abbrev pub csr_tail_q : List ℕ → (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℚ → ℕ → ℚ
+csr_tail_q _ _ _ _ acc zero = acc
+csr_tail_q col val_q x_q base acc (suc r) =
+    csr_tail_q col val_q x_q base acc r +ℚ val_q (base + r) *ℚ x_q (u32_at col (base + r))
+
+-- Exact rational 4-way striped + tail CSR row dot product reusing `dsp_core::dot_lane4_q`.
+abbrev pub csr_row_dot_4way_q : List ℕ → (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℕ → ℚ
+csr_row_dot_4way_q col val_q x_q start len =
+    let b = len / 4 in
+    let rem = len % 4 in
+    let rv : ℕ → ℚ = λ k. val_q (start + k) in
+    let rx : ℕ → ℚ = λ k. x_q (u32_at col (start + k)) in
+    let s4 = (dot_lane4_q rv rx 0 b +ℚ dot_lane4_q rv rx 1 b)
+             +ℚ (dot_lane4_q rv rx 2 b +ℚ dot_lane4_q rv rx 3 b) in
+    csr_tail_q col val_q x_q (start + b * 4) s4 rem
+
+-- Exact binary64 horizontal tree reduction of 4 lane accumulators.
+abbrev pub csr_combine4_64 : Float → Float → Float → Float → Float
+csr_combine4_64 a0 a1 a2 a3 = add binary64 (add binary64 a0 a1) (add binary64 a2 a3)
+
+-- Exact binary64 residual update `res = rhs - sum`.
+abbrev pub csr_resid64 : Float → Float → Float
+csr_resid64 rhs sum = sub binary64 rhs sum

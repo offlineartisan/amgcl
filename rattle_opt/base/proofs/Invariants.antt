@@ -1,0 +1,41 @@
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.amgcl_base.crate.given use
+    csr_residual_base-given, csr_row_dot_base-given, csr_spmv_base-given
+from Rattle.amgcl_base.specs use
+    clane_f64, csr_resid64, csr_row_dot64, lane_f64, u32_at
+from RattleIeee.Float use canonicalize
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub csr_row_dot_base {𝓁} : csr_row_dot_base-given {𝓁, _}
+csr_row_dot_base = record {
+  loop-k = λ now.
+      (now.k ≤ now.len)
+      × (canonicalize now.sum ≡ csr_row_dot64 now.col.now now.val.now now.x.now now.start now.k);
+  loop-k-measure = λ now. now.len - now.k;
+}
+
+abbrev pub csr_spmv_base {𝓁} : csr_spmv_base-given {𝓁, _}
+csr_spmv_base = record {
+  loop-r0 = λ now. (now.r0 ≤ now.nrows) × (length now.y.old ≡ length now.args.y.old);
+  loop-r0-measure = λ now. now.nrows - now.r0;
+  loop-r1 = λ now. (now.r1 ≤ now.nrows) × (length now.y.old ≡ length now.args.y.old);
+  loop-r1-measure = λ now. now.nrows - now.r1;
+}
+
+abbrev pub csr_residual_base {𝓁} : csr_residual_base-given {𝓁, _}
+csr_residual_base = record {
+  loop-r = λ now.
+      (now.r ≤ now.nrows)
+      × (length now.res.old ≡ length now.args.res.old)
+      × ((j : ℕ) → j < now.r →
+            clane_f64 now.res.old j
+            ≡ csr_resid64 (lane_f64 now.rhs.now j)
+                (csr_row_dot64 now.col.now now.val.now now.x.now
+                    (u32_at now.ptr.now j)
+                    (u32_at now.ptr.now (j + 1) - u32_at now.ptr.now j)));
+  loop-r-measure = λ now. now.nrows - now.r;
+}

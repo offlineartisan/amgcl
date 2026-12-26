@@ -1,0 +1,103 @@
+#![targets("x86_64-linux")]
+#![total]
+
+//! C ABI bridge for verified `ddemidov/amgcl` baseline (`amgcl_base`) and
+//! 4-way striped AVX2 `f64x4` FMA (`amgcl_opt`) CSR SpMV & residual kernels.
+
+ghost { from Rattle.dsp_core.specs.Csr use valid_csr };
+
+#[unsafe(no_mangle)]
+pub extern "C" fn amgcl_rattle_csr_spmv_base(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    alpha: f64,
+    beta: f64,
+)
+    requires {
+        valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length y.old)
+    }
+    ensures { length y.new ≡ length y.old }
+{
+    amgcl_base::csr_spmv_base(nrows, ncols, nnz, ptr, col, val, x, y, alpha, beta);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn amgcl_rattle_csr_residual_base(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    rhs: &[f64],
+    x: &[f64],
+    res: &mut [f64],
+)
+    requires {
+        valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (nrows ≤ length rhs.now)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length res.old)
+    }
+    ensures { length res.new ≡ length res.old }
+{
+    amgcl_base::csr_residual_base(nrows, ncols, nnz, ptr, col, val, rhs, x, res);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn amgcl_rattle_csr_spmv_opt(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    x: &[f64],
+    y: &mut [f64],
+    alpha: f64,
+    beta: f64,
+)
+    requires {
+        valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length y.old)
+    }
+    ensures { length y.new ≡ length y.old }
+{
+    amgcl_opt::csr_spmv_opt(nrows, ncols, nnz, ptr, col, val, x, y, alpha, beta);
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn amgcl_rattle_csr_residual_opt(
+    nrows: usize,
+    ncols: usize,
+    nnz: usize,
+    ptr: &[u32],
+    col: &[u32],
+    val: &[f64],
+    rhs: &[f64],
+    x: &[f64],
+    res: &mut [f64],
+)
+    requires {
+        valid_csr ptr.now col.now nnz ncols nrows
+        × (length val.now ≡ nnz)
+        × (nrows ≤ length rhs.now)
+        × (ncols ≤ length x.now)
+        × (nrows ≤ length res.old)
+    }
+    ensures { length res.new ≡ length res.old }
+{
+    amgcl_opt::csr_residual_opt(nrows, ncols, nnz, ptr, col, val, rhs, x, res);
+}

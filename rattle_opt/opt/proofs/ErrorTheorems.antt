@@ -1,0 +1,71 @@
+-- Regime C finite-precision forward-error bounds via `dsp_core` `Near` / `Estimate` (0 axioms).
+
+from Rattle.amgcl_opt.specs use csr_combine4_64
+from Rattle.dsp_core.specs.Dot use fir_mac_fma64
+from Rattle.dsp_core.specs.Lemmas.ErrorFloats use IsFinite, huge, real, tiny
+from Rattle.dsp_core.specs.Lemmas.ErrorLinear use atom, follows, linear, ◌&◌, ◌≤±◌
+from Rattle.dsp_core.specs.Lemmas.Estimate use add, add_product, check, given, mul
+from Rattle.dsp_core.specs.Lemmas.Near use Near, Near-of-canon, Near-self, ulp
+from RattleIeee.Arithmetic use add as fadd, mul as fmul
+from RattleIeee.Float use Float, binary64, canonicalize
+from reals.Dedekind use ℝ
+from reals.Dedekind.Real use ℝ_field
+from reals.Field.CompleteField use In, whole, ◌*◌, ◌+◌, ◌≤◌
+from std.Path use ◌≡◌
+
+mod _ where
+  unfolding follows
+
+  -- Binary tree horizontal reduction of the 4 striped lane accumulators:
+  -- `((a0 + a1) + (a2 + a3))` adds at most `8 * s * ulp(binary64)` on top of lane errors.
+  pub csr_combine4_near :
+      (a0 a1 a2 a3 : Float) (x0 x1 x2 x3 s e : ℝ)
+      → Near s e a0 x0 → Near s e a1 x1 → Near s e a2 x2 → Near s e a3 x3
+      → (whole 4 * e + whole 8 * ulp binary64 * s ≤ whole 1 * s)
+      → (whole 16 * (e + ulp binary64 * s) + tiny ≤ whole 2 * s)
+      → (whole 4 * s ≤ huge)
+      → Near (whole 4 * s) (whole 4 * e + whole 8 * ulp binary64 * s)
+          (csr_combine4_64 a0 a1 a2 a3) ((x0 + x1) + (x2 + x3))
+  csr_combine4_near a0 a1 a2 a3 x0 x1 x2 x3 s e h0 h1 h2 h3 b1 b2 b3 =
+      let est = add binary64
+          (add binary64 (given h0) (given h1))
+          (add binary64 (given h2) (given h3)) in
+      check est (linear (h0.1 & h1.1 & h2.1 & h3.1 & b1 & b2 & b3) (reify atom))
+
+  -- Single FMA row accumulation step forward error bound via `Estimate.add_product`.
+  pub csr_fma_step_canon_near :
+      (res acc a x : Float) (s_acc s_a s_x : ℝ)
+      → canonicalize res ≡ fir_mac_fma64 acc a x
+      → IsFinite acc → IsFinite a → IsFinite x
+      → (real acc ≤± s_acc) × (real a ≤± s_a) × (real x ≤± s_x)
+      → In tiny huge (s_acc + s_a * s_x)
+      → Near (s_acc + s_a * s_x) (ulp binary64 * (s_acc + s_a * s_x))
+          res (real acc + real a * real x)
+  csr_fma_step_canon_near res acc a x s_acc s_a s_x eq facc fa fx bounds range =
+      let est = add_product binary64
+          (given (Near-self s_a a fa bounds.1))
+          (given (Near-self s_x x fx bounds.2))
+          (given (Near-self s_acc acc facc bounds.0)) in
+      Near-of-canon eq (check est (linear (bounds & range) (reify atom)))
+
+  -- SpMV row epilogue `alpha * sum + beta * y_old` forward error bound via `Near`/`Estimate`.
+  pub csr_spmv_epilogue_near :
+      (alpha sum beta y_old : Float) (s_a s_s s_b s_y : ℝ)
+      → IsFinite alpha → IsFinite sum → IsFinite beta → IsFinite y_old
+      → (real alpha ≤± s_a) × (real sum ≤± s_s)
+      → (real beta ≤± s_b) × (real y_old ≤± s_y)
+      → (whole 2 * tiny ≤ s_a * s_s) × (whole 2 * tiny ≤ s_b * s_y)
+      → (s_a * s_s + s_b * s_y ≤ huge)
+      → Near (s_a * s_s + s_b * s_y)
+          (whole 2 * ulp binary64 * (s_a * s_s + s_b * s_y))
+          (fadd binary64 (fmul binary64 alpha sum) (fmul binary64 beta y_old))
+          (real alpha * real sum + real beta * real y_old)
+  csr_spmv_epilogue_near alpha sum beta y_old s_a s_s s_b s_y fa fs fb fy ba bb r1 r2 =
+      let est = add binary64
+          (mul binary64
+            (given (Near-self s_a alpha fa ba.0))
+            (given (Near-self s_s sum fs ba.1)))
+          (mul binary64
+            (given (Near-self s_b beta fb bb.0))
+            (given (Near-self s_y y_old fy bb.1))) in
+      check est (linear (ba & bb & r1 & r2) (reify atom))

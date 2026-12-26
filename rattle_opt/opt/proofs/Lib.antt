@@ -1,0 +1,70 @@
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Theorems
+pub mod ErrorTheorems
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+from Rattle.amgcl_opt.crate.needs use
+    csr_row_dot_opt-loop-t-init-goal, csr_row_dot_opt-loop-t-preserved-goal
+from Rattle.amgcl_opt.specs use csr_combine4_64, csr_lane4_fma64, csr_tail_fma64
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.core.specs.Lemmas.Numbers.Simd use lanes
+from Rattle.core.specs.Lemmas.Unsafe.Elements use at_set_other, at_set_same
+from Rattle.dsp_core.specs.Lemmas.Canon use add-canon-l, add-canon-r, canon, fma-canon-c
+from RattleGenerated.Prelude use List, Some, [], ◌∷◌
+from RattleIeee.Float use binary64, canonical_nan, canonicalize
+from native.List use elements, get_elem?, get_or, lengths
+from std.Path use ap, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic =
+    ( auto, with_elements, elements, lengths, lanes, at_set_same, at_set_other, canon )
+
+elem_eq_get_or : {A : Type 0} (xs : List A) (i : ℕ) (d v : A) → get_elem? xs i ≡ Some v → get_or xs i d ≡ v
+elem_eq_get_or [] _ _ _ h = grind only (h)
+elem_eq_get_or (x ∷ _) zero _ _ h = grind only (h)
+elem_eq_get_or (_ ∷ xs) (suc i) d v h = elem_eq_get_or xs i d v h
+
+pub csr_row_dot_opt-loop-t-init {𝓁} : csr_row_dot_opt-loop-t-init-goal {𝓁}
+csr_row_dot_opt-loop-t-init known =
+    let hb : known.loop-b.b ≡ known.blocks.result = omega in
+    let h0 = known.loop-b.invariant.1 0 omega in
+    let h1 = known.loop-b.invariant.1 1 omega in
+    let h2 = known.loop-b.invariant.1 2 omega in
+    let h3 = known.loop-b.invariant.1 3 omega in
+    let g0 = ap (λ xs. get_or xs 0 canonical_nan) (sym known.to_array-lanes.ensures.value)
+             ∙ elem_eq_get_or known.to_array-lanes.result 0 canonical_nan known.element-lanes.value known.element-lanes.is in
+    let g1 = ap (λ xs. get_or xs 1 canonical_nan) (sym known.to_array-lanes.ensures.value)
+             ∙ elem_eq_get_or known.to_array-lanes.result 1 canonical_nan known.element-lanes-2.value known.element-lanes-2.is in
+    let g2 = ap (λ xs. get_or xs 2 canonical_nan) (sym known.to_array-lanes.ensures.value)
+             ∙ elem_eq_get_or known.to_array-lanes.result 2 canonical_nan known.element-lanes-3.value known.element-lanes-3.is in
+    let g3 = ap (λ xs. get_or xs 3 canonical_nan) (sym known.to_array-lanes.ensures.value)
+             ∙ elem_eq_get_or known.to_array-lanes.result 3 canonical_nan known.element-lanes-4.value known.element-lanes-4.is in
+    let c01l = add-canon-l binary64 known.element-lanes.value known.element-lanes-2.value in
+    let c01r = add-canon-r binary64 (canonicalize known.element-lanes.value) known.element-lanes-2.value in
+    let c23l = add-canon-l binary64 known.element-lanes-3.value known.element-lanes-4.value in
+    let c23r = add-canon-r binary64 (canonicalize known.element-lanes-3.value) known.element-lanes-4.value in
+    let cs01 = add-canon-l binary64 known.add64-s01.result known.add64-s23.result in
+    let cs23 = add-canon-r binary64 (canonicalize known.add64-s01.result) known.add64-s23.result in
+    ( omega
+    , grind_qf only (hb, h0, h1, h2, h3, g0, g1, g2, g3, c01l, c01r, c23l, c23r, cs01, cs23,
+                     known.add64-s01.ensures.value, known.add64-s23.ensures.value,
+                     known.add64-sum.ensures.value) )
+
+pub csr_row_dot_opt-loop-t-preserved {𝓁} : csr_row_dot_opt-loop-t-preserved-goal {𝓁}
+csr_row_dot_opt-loop-t-preserved known =
+    let ht : suc known.loop-t.t ≡ known.t.result = omega in
+    let hp : known.p.result ≡ known.tail_base.result + known.loop-t.t = omega in
+    let gv = elem_eq_get_or known.args.val.now known.p.result canonical_nan known.element-val.value known.element-val.is in
+    let gc = elem_eq_get_or known.args.col.now known.p.result 0 known.element-col.value known.element-col.is in
+    let gx = elem_eq_get_or known.args.x.now known.c.result canonical_nan known.element-x.value known.element-x.is in
+    let hcan = fma-canon-c binary64 known.element-val.value known.element-x.value known.loop-t.sum in
+    ( omega
+    , rw (← ap (csr_tail_fma64 known.args.col.now known.args.val.now known.args.x.now known.tail_base.result
+                  (csr_combine4_64
+                      (csr_lane4_fma64 known.args.col.now known.args.val.now known.args.x.now known.args.start 0 known.blocks.result)
+                      (csr_lane4_fma64 known.args.col.now known.args.val.now known.args.x.now known.args.start 1 known.blocks.result)
+                      (csr_lane4_fma64 known.args.col.now known.args.val.now known.args.x.now known.args.start 2 known.blocks.result)
+                      (csr_lane4_fma64 known.args.col.now known.args.val.now known.args.x.now known.args.start 3 known.blocks.result))) ht)
+        (grind_qf only (known.fir_mac_fma64-sum.ensures.value, known.loop-t.invariant.1,
+                        hcan, hp, gv, gc, gx, known.c.is)) )

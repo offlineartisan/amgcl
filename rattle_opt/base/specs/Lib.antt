@@ -1,0 +1,36 @@
+-- Specifications for `amgcl_base` scalar CSR SpMV and residual kernels.
+-- Reuses `dsp_core` CSR validity, `fir_mac64`, `dot_seq_q`, and lane helpers directly.
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌
+pub from Rattle.dsp_core.specs.Csr use u32_at, valid_csr
+pub from Rattle.dsp_core.specs.Dot use dot_seq_q, fir_mac64
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from RattleIeee.Arithmetic use add, mul, sub
+from RattleIeee.Float use Float, binary64
+from reals.Rational.Rat use ℚ
+from std.List use List
+
+-- Exact sequential IEEE-754 binary64 CSR row dot product matching AMGCL's `matrix_ops.hpp`.
+abbrev pub csr_row_dot64 : List ℕ → List Float → List Float → ℕ → ℕ → Float
+csr_row_dot64 _ _ _ _ zero = zero64
+csr_row_dot64 col val x start (suc k) =
+    fir_mac64 (csr_row_dot64 col val x start k)
+        (lane_f64 val (start + k))
+        (lane_f64 x (u32_at col (start + k)))
+
+-- Exact rational CSR row dot product reusing `dsp_core::dot_seq_q`.
+abbrev pub csr_row_dot_q : List ℕ → (ℕ → ℚ) → (ℕ → ℚ) → ℕ → ℕ → ℚ
+csr_row_dot_q col val_q x_q start len =
+    dot_seq_q (λ k. val_q (start + k)) (λ k. x_q (u32_at col (start + k))) len
+
+-- Exact IEEE-754 binary64 row update for `y = alpha * sum` (beta == 0, NaN-safe).
+abbrev pub csr_scale64 : Float → Float → Float
+csr_scale64 alpha sum = mul binary64 alpha sum
+
+-- Exact IEEE-754 binary64 row update for `y = alpha * sum + beta * y_old` (beta != 0).
+abbrev pub csr_axpby64 : Float → Float → Float → Float → Float
+csr_axpby64 alpha sum beta y_old = add binary64 (mul binary64 alpha sum) (mul binary64 beta y_old)
+
+-- Exact IEEE-754 binary64 residual update `res = rhs - sum`.
+abbrev pub csr_resid64 : Float → Float → Float
+csr_resid64 rhs sum = sub binary64 rhs sum
