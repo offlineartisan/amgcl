@@ -32,32 +32,15 @@ THE SOFTWARE.
  */
 
 #include <vector>
-#include <algorithm>
-
+#include <numeric>
 #include <memory>
+#include <utility>
 
 #include <amgcl/backend/builtin.hpp>
 #include <amgcl/detail/qr.hpp>
 
 namespace amgcl {
 namespace coarsening {
-namespace detail {
-    struct skip_negative {
-        const std::vector<ptrdiff_t> &key;
-        int block_size;
-
-        skip_negative(const std::vector<ptrdiff_t> &key, int block_size)
-            : key(key), block_size(block_size) { }
-
-        bool operator()(ptrdiff_t i, ptrdiff_t j) const {
-            // Cast to unsigned type to keep negative values at the end
-            return
-                static_cast<size_t>(key[i]) / block_size <
-                static_cast<size_t>(key[j]) / block_size;
-        }
-    };
-} // namespace detail
-
 
 //---------------------------------------------------------------------------
 struct nullspace_params {
@@ -134,18 +117,21 @@ std::shared_ptr<Matrix> tentative_prolongation(
     if (nullspace.cols > 0) {
         ptrdiff_t nba = naggr / block_size;
 
-        // Sort fine points by aggregate number.
-        // Put points not belonging to any aggregate to the end of the list.
-        std::vector<ptrdiff_t> order(n);
-        for(size_t i = 0; i < n; ++i) order[i] = i;
-        std::stable_sort(order.begin(), order.end(), detail::skip_negative(aggr, block_size));
+        // Count active rows per aggregate and compute the end offsets.
         std::vector<ptrdiff_t> aggr_ptr(nba + 1, 0);
-        for(ptrdiff_t i = 0; i < static_cast<ptrdiff_t>(n); ++i) {
-            ptrdiff_t a = aggr[order[i]];
-            if (a < 0) break;
-            ++aggr_ptr[a / block_size + 1];
+        for(size_t i = 0; i < n; ++i) {
+            ptrdiff_t a = aggr[i];
+            if (a >= 0) ++aggr_ptr[a / block_size];
         }
         std::partial_sum(aggr_ptr.begin(), aggr_ptr.end(), aggr_ptr.begin());
+
+        // Fill backwards to preserve row order for QR. The end offsets
+        // become start offsets, with the total left in aggr_ptr[nba].
+        std::vector<ptrdiff_t> order(aggr_ptr.back());
+        for(size_t i = n; i-- > 0; ) {
+            ptrdiff_t a = aggr[i];
+            if (a >= 0) order[--aggr_ptr[a / block_size]] = i;
+        }
 
         // Precompute the shape of the prolongation operator.
         // Each row contains exactly nullspace.cols non-zero entries.

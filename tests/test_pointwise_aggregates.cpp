@@ -1,6 +1,7 @@
 #define BOOST_TEST_MODULE TestPointwiseAggregates
 #include <boost/test/unit_test.hpp>
 
+#include <cstddef>
 #include <vector>
 #include <tuple>
 
@@ -9,6 +10,7 @@
 #include <amgcl/backend/builtin.hpp>
 #include <amgcl/adapter/crs_tuple.hpp>
 #include <amgcl/coarsening/pointwise_aggregates.hpp>
+#include <amgcl/coarsening/tentative_prolongation.hpp>
 #include <amgcl/coarsening/smoothed_aggregation.hpp>
 #include <amgcl/coarsening/smoothed_aggr_emin.hpp>
 #include <amgcl/relaxation/spai0.hpp>
@@ -69,6 +71,35 @@ size_t iterations(
 }
 
 BOOST_AUTO_TEST_SUITE( test_pointwise_aggregates )
+
+BOOST_AUTO_TEST_CASE(test_tentative_prolongation_row_order)
+{
+    // Two interleaved aggregates with two components per point. The first
+    // and last rows have opposite signs, so reversing them flips the QR signs.
+    std::vector<ptrdiff_t> id = {2, 3, -4, -3, 0, 1, 2, 3, 0, 1};
+    amgcl::coarsening::nullspace_params ns;
+    ns.cols = 1;
+    ns.B = {1, 2, 7, 8, -1, -2, 2, -4, -2, 4};
+
+    auto P = amgcl::coarsening::tentative_prolongation<matrix>(
+            id.size(), 4, id, ns, 2);
+
+    std::vector<ptrdiff_t> ptr = {0, 1, 2, 2, 2, 3, 4, 5, 6, 7, 8};
+    std::vector<ptrdiff_t> col = {1, 1, 0, 0, 1, 1, 0, 0};
+    std::vector<double> val = {-0.2, -0.4, -0.2, -0.4, -0.4, 0.8, -0.4, 0.8};
+
+    BOOST_REQUIRE_EQUAL(P->nrows, id.size());
+    BOOST_REQUIRE_EQUAL(P->ncols, 2u);
+    BOOST_REQUIRE_EQUAL(P->nnz, col.size());
+    BOOST_CHECK_EQUAL_COLLECTIONS(P->ptr, P->ptr + ptr.size(), ptr.begin(), ptr.end());
+    BOOST_CHECK_EQUAL_COLLECTIONS(P->col, P->col + col.size(), col.begin(), col.end());
+    for(size_t i = 0; i < val.size(); ++i)
+        BOOST_CHECK_SMALL(P->val[i] - val[i], 1e-14);
+
+    BOOST_REQUIRE_EQUAL(ns.B.size(), 2u);
+    BOOST_CHECK_EQUAL(ns.B[0],  5.0);
+    BOOST_CHECK_EQUAL(ns.B[1], -5.0);
+}
 
 BOOST_AUTO_TEST_CASE(test_pointwise_matrix)
 {
